@@ -1,0 +1,103 @@
+/* E-Mensa – ausgelagertes Stylesheet (M4 Aufgabe 8), übernommen aus der Werbeseite */
+
+body {
+    font-family: sans-serif;
+    margin: 20px 40px;
+    color: #333;
+}
+
+/* Navigation oben */
+nav {
+    display: flex;
+    gap: 20px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid #0c0c0c;
+    margin-bottom: 30px;
+}
+
+nav a {
+    text-decoration: none;
+    color: #131313;
+    font-weight: bold;
+}
+
+nav a:hover {
+    color: #cdd1ac;
+}
+
+/* Überschriften */
+h1::first-letter, h2::first-letter {
+    font-size: 130%;
+    color: #10100f;
+}
+
+/* Kasten um die Ankündigung */
+#ankuendigung {
+    border: 1px solid #131312;
+    padding: 15px 20px;
+    border-radius: 6px;
+    background-color: white;
+    margin-bottom: 30px;
+}
+
+/* Tabelle der Gerichte */
+table {
+    border-collapse: separate;
+    border-spacing: 2px;
+    border: 1px solid #100f0f;
+    padding: 2px;
+    margin-bottom: 30px;
+}
+
+th {
+    font-weight: bold;
+    background-color: white;
+    padding: 8px;
+    text-align: left;
+}
+
+td {
+    padding: 8px;
+    line-height: 1.5;
+    vertical-align: middle;
+}
+
+/* E-Mensa in Zahlen */
+.zahlen-container {
+    display: flex;
+    justify-content: space-around;
+    margin: 25px 0 40px 0;
+    text-align: center;
+}
+
+.zahl {
+    font-weight: bold;
+    font-size: 22px;
+}
+
+/* Liste "Das ist uns wichtig" */
+#wichtig-fuer-uns ul {
+    padding-left: 20px;
+    line-height: 1.8;
+}
+
+/* Footer */
+footer {
+    margin-top: 50px;
+    padding-top: 15px;
+    border-top: 1.5px solid #0c0b0b;
+}
+
+.footer-style {
+    list-style: none;
+    display: flex;
+    justify-content: center;
+    gap: 25px;
+    padding: 0;
+    margin: 0;
+}
+
+.footer-style a {
+    text-decoration: none;
+    color: #131313;
+}

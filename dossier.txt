@@ -1,0 +1,430 @@
+Praktikum DBWT – Meilenstein 4
+Team 605: Khashman Alturki, Omar Khalil
+
+======================================================================
+Aufgabe 1 – Werbeseite: Wunschgericht
+======================================================================
+
+1.1) ERD und Datenbankentwurf
+ERD (Chen-Notation): beispiele/m4_1a_erd.png
+  Entität Ersteller:in   – E-Mail (Schlüssel), Name (Standard "anonym")
+  Entität Wunschgericht  – Nummer (Schlüssel, automatisch), Name, Beschreibung,
+                           Erstellungsdatum
+  Beziehung "erstellt"   – 1 Ersteller:in : n Wunschgerichte
+
+Relationenschreibweise (Primärschlüssel unterstrichen = _x_, Fremdschlüssel = ^x):
+  ersteller     ( _email_, name )
+  wunschgericht ( _nummer_, name, beschreibung, erstellt_am, ^ersteller_email )
+                  ersteller_email verweist auf ersteller.email
+
+Begründung:
+- Die E-Mail ist pro Person eindeutig, deshalb ist sie der Schlüssel von ersteller.
+  Eine zusätzliche ID ist nicht nötig.
+- 1:n-Beziehung -> Fremdschlüssel steht auf der n-Seite (wunschgericht).
+- "eindeutige automatisch berechnete Nummer" -> AUTO_INCREMENT.
+- "kein Name -> anonym" -> DEFAULT 'anonym' in der Tabelle, zusätzlich setzt
+  wunschgericht.php bei leerem Feld "anonym".
+
+1.2) Struktur (Datei beispiele/m4_1_wunschgericht.sql)
+CREATE TABLE ersteller (
+    email VARCHAR(200) NOT NULL,
+    name  VARCHAR(100) NOT NULL DEFAULT 'anonym',
+    PRIMARY KEY (email)
+);
+
+CREATE TABLE wunschgericht (
+    nummer          INT8          NOT NULL AUTO_INCREMENT,
+    name            VARCHAR(80)   NOT NULL,
+    beschreibung    VARCHAR(800)  NOT NULL,
+    erstellt_am     DATE          NOT NULL,
+    ersteller_email VARCHAR(200)  NOT NULL,
+    PRIMARY KEY (nummer),
+    CONSTRAINT fk_wunschgericht_ersteller
+        FOREIGN KEY (ersteller_email) REFERENCES ersteller (email)
+);
+
+1.3) Formular: werbeseite/wunschgericht.php
+Felder: Name des Gerichts, Beschreibung, Name (optional), E-Mail.
+Nach "Wunsch abschicken":
+  1. INSERT INTO ersteller ... ON DUPLICATE KEY UPDATE name = VALUES(name)
+     (gibt es die E-Mail schon, wird nur der Name aktualisiert)
+  2. INSERT INTO wunschgericht (name, beschreibung, erstellt_am, ersteller_email)
+     VALUES (?, ?, CURDATE(), ?)
+Beide Abfragen als Prepared Statements.
+
+1.4) Link auf der Hauptseite: Navigation in werbeseite.php,
+     "Wunschgericht melden" -> wunschgericht.php
+
+1.5) Testeinträge über das Formular
+  Gericht            Beschreibung                    Name              E-Mail
+  Falafel-Teller     mit Hummus und Tahini           Khashman Alturki  khashman@example.com
+  Pad Thai           Reisnudeln, Erdnüsse, Limette   (leer -> anonym)  gast@example.com
+  Käsespätzle        mit Röstzwiebeln                Khashman Alturki  khashman@example.com
+  Shakshuka          Eier in Tomatensoße             Lena              lena@example.com
+  Ramen              Brühe mit Nudeln und Ei         (leer -> anonym)  gast@example.com
+
+1.6 a) Neueste 5 Einträge vollständig
+SELECT w.nummer, w.name, w.beschreibung, w.erstellt_am,
+       e.name AS ersteller_name, e.email AS ersteller_email
+FROM wunschgericht w
+JOIN ersteller e ON e.email = w.ersteller_email
+ORDER BY w.erstellt_am DESC, w.nummer DESC
+LIMIT 5;
+
+Ergebnis:
+  nummer  name           beschreibung                   erstellt_am  ersteller_name    ersteller_email
+  5       Ramen          Brühe mit Nudeln und Ei        2026-12-10    anonym            gast@example.com
+  4       Shakshuka      Eier in Tomatensoße            2026-12-10    Lena              lena@example.com
+  3       Käsespätzle    mit Röstzwiebeln               2026-12-10    Khashman Alturki  khashman@example.com
+  2       Pad Thai       Reisnudeln, Erdnüsse, Limette  2026-12-10    anonym            gast@example.com
+  1       Falafel-Teller mit Hummus und Tahini          2026-12-10    Khashman Alturki  khashman@example.com
+Sortierung zusätzlich nach nummer, weil mehrere Einträge am selben Tag dasselbe Datum haben.
+
+1.6 b) Anzahl der Wünsche pro Ersteller:in
+SELECT e.name, e.email, COUNT(w.nummer) AS anzahl_wuensche
+FROM ersteller e
+LEFT JOIN wunschgericht w ON w.ersteller_email = e.email
+GROUP BY e.email, e.name
+ORDER BY anzahl_wuensche DESC, e.name;
+
+Ergebnis:
+  name              email                 anzahl_wuensche
+  anonym            gast@example.com      2
+  Khashman Alturki  khashman@example.com  2
+  Lena              lena@example.com      1
+LEFT JOIN, damit auch Personen ohne Wunsch mit 0 erscheinen.
+Gruppiert wird nach e.email, nicht nur nach dem Namen: sonst würden alle
+"anonym" zu einer Person zusammengefasst.
+
+Zeigen (Server auf Port 9050, siehe Aufgabe 6):
+  http://127.0.0.1:9050/werbeseite/werbeseite.php    -> Link "Wunschgericht melden"
+  http://127.0.0.1:9050/werbeseite/wunschgericht.php -> Formular, einen Wunsch abschicken
+  Abfragen a) und b): in beispiele/m4_1_wunschgericht.sql einzeln mit Strg+Enter
+
+
+======================================================================
+Aufgabe 2 – Werbeseite: Security
+======================================================================
+
+Geprüft: werbeseite/werbeseite.php (Stand M3) und die neue wunschgericht.php.
+
+Grundidee: Alles, was von außen kommt, kann böse sein (Formular, URL, aber auch
+Daten aus der Datenbank). Es darf nur Text bleiben und nie zu Code werden.
+Text kann an zwei Stellen zu Code werden:
+  - im Browser   (HTML/JavaScript)  -> XSS
+  - in der DB    (SQL)              -> SQL-Injection
+Dazu kommt CSRF (optional): eine fremde Seite schickt unser Formular ab.
+
+
+----------------------------------------------------------------------
+Problem 1: XSS – der Browser führt fremden Code aus
+----------------------------------------------------------------------
+So war es in M3:
+    <td><?php echo $gericht['name']; ?></td>
+PHP schreibt den Namen so in die Seite, wie er in der Datenbank steht.
+
+Was passieren kann:
+Steht in der DB als Gerichtname  <script>alert('gehackt')</script>
+dann sieht der Browser <script> und führt es aus, bei jedem Besucher.
+Statt alert könnte dort Code stehen, der Daten stiehlt.
+
+Betroffen in M3: Gerichtname, Allergen-Code, Allergen-Name, Fehlermeldungen,
+Zähler. Name und E-Mail im Newsletter-Formular waren schon geschützt.
+
+Lösung in M4: jede Ausgabe läuft durch htmlspecialchars()
+    function e($text): string
+    {
+        return htmlspecialchars((string)$text, ENT_QUOTES, 'UTF-8');
+    }
+
+    <td><?php echo e($gericht['name']); ?></td>
+
+htmlspecialchars macht aus  <  ein  &lt;  und aus  >  ein  &gt;
+(auch " und ' werden ersetzt). Der Browser zeigt <script> dann als Text an
+und führt es nicht aus.
+
+Warum auch Daten aus der eigenen Datenbank?
+Weil dort schon böser Text stehen kann. Deshalb: alles, was ausgegeben wird,
+wird maskiert, egal woher es kommt.
+
+Test: Gericht mit Namen "<b>XSS</b>Test" in die DB eingetragen.
+-> Auf der Seite steht der Text <b>XSS</b>Test, nicht fett.
+
+
+----------------------------------------------------------------------
+Problem 2: SQL-Injection – die Datenbank führt fremde Befehle aus
+----------------------------------------------------------------------
+So war es in M3 (Newsletter):
+    $sql = "INSERT INTO newsletter_anmeldung (name, email, sprache, anmeldedatum)
+            VALUES ('$name', '$email', '$sprache', NOW())";
+Der Name aus dem Formular wird direkt in den SQL-Text geklebt.
+
+Was passieren kann:
+Jemand gibt als Namen ein:   x'); DROP TABLE gericht; --
+Dann sieht das SQL so aus:
+    INSERT INTO ... VALUES ('x'); DROP TABLE gericht; --', ...)
+  - 'x')               schließt den Wert ab
+  - ;                  beendet den ersten Befehl
+  - DROP TABLE gericht ist ein neuer Befehl: alle Gerichte löschen
+  - --                 macht den Rest zum Kommentar
+
+In M3 hatten wir mysqli_real_escape_string(). Das hilft nur, wenn man es bei
+jedem Feld von Hand einbaut. Vergisst man es einmal, ist die Lücke da.
+
+Lösung in M4: Prepared Statement
+    $stmt = mysqli_prepare($link,
+        "INSERT INTO newsletter_anmeldung (name, email, sprache, anmeldedatum)
+         VALUES (?, ?, ?, NOW())");
+    mysqli_stmt_bind_param($stmt, 'sss', $name, $email, $sprache);
+    mysqli_stmt_execute($stmt);
+
+Das läuft in zwei Schritten:
+  1. prepare:    Die DB bekommt zuerst nur den Befehl mit Lücken (?).
+  2. bind_param: Danach kommen nur die Werte ('sss' = drei Strings).
+Die DB weiß schon, dass das nur Daten sind. "DROP TABLE" im Namen wird
+einfach als Name gespeichert und nie als Befehl ausgeführt.
+
+Weitere Stellen:
+  - IN-Liste der Gericht-IDs: Werte vorher mit array_map('intval', ...) in
+    Zahlen umgewandelt, damit nur Zahlen ins SQL kommen.
+  - Sortierung ?sort=...: war schon sicher. Ins SQL kommt nur 'ASC' oder 'DESC'
+    (Whitelist), nie die Eingabe selbst. Test: ?sort=desc;DROP -> keine Wirkung.
+
+Test: Wunschgericht mit Beschreibung  x'); DROP TABLE gericht; --
+-> wird als normaler Text gespeichert, SELECT COUNT(*) FROM gericht; zeigt
+   weiterhin alle 19 Gerichte.
+
+
+----------------------------------------------------------------------
+Problem 3 (optional): CSRF – eine fremde Seite schickt unser Formular ab
+----------------------------------------------------------------------
+So war es in M3:
+Das Newsletter-Formular hat jede Anfrage angenommen, egal woher sie kam.
+
+Was passieren kann:
+Ein Angreifer baut auf seiner eigenen Seite ein verstecktes Formular, das sich
+automatisch an werbeseite.php schickt. Wer seine Seite besucht, meldet sich
+ohne es zu merken bei uns an. Unser Server prüft nicht, ob das Formular
+wirklich von unserer Seite kommt.
+
+Lösung in M4: geheimes Token (zufällige Zahl)
+  1. Beim Laden der Seite Zahl erzeugen und in der Sitzung merken:
+         session_start();
+         if (empty($_SESSION['csrf_token'])) {
+             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+         }
+  2. Zahl versteckt ins Formular:
+         <input type="hidden" name="csrf_token"
+                value="<?php echo e($_SESSION['csrf_token']); ?>">
+  3. Beim Abschicken prüfen, ob die Zahl stimmt:
+         if (!hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'] ?? '')) {
+             $fehler[] = 'Ungültige Anfrage. Bitte laden Sie die Seite neu.';
+         }
+Die fremde Seite kennt die Zahl nicht, also wird ihre Anfrage abgelehnt.
+random_bytes ist nicht vorhersagbar, hash_equals vergleicht sicher.
+
+Test: Formular ohne Token abgeschickt -> "Ungültige Anfrage".
+
+Zeigen:
+  XSS: in PhpStorm ausführen
+         INSERT INTO gericht VALUES (99,'<b>XSS</b>Test','x','2026-01-01',0,0,1,2);
+       -> http://127.0.0.1:9050/werbeseite/werbeseite.php zeigt <b>XSS</b>Test als Text
+       danach wieder löschen: DELETE FROM gericht WHERE id = 99;
+  SQL-Injection: im Wunschgericht-Formular als Beschreibung  x'); DROP TABLE gericht; --
+       -> SELECT COUNT(*) FROM gericht; zeigt weiterhin alle Gerichte
+  CSRF: Seitenquelltext (Strg+U) -> verstecktes Feld csrf_token im Formular
+
+
+----------------------------------------------------------------------
+Weitere Verbesserungen
+----------------------------------------------------------------------
+- Fehlermeldungen: In M3 wurde mysqli_error() im Browser angezeigt. Das verrät
+  Tabellen- und Spaltennamen. Jetzt steht der Fehler nur im Log (error_log),
+  Besucher sehen eine allgemeine Meldung.
+- Zeichensatz: mysqli_set_charset($link, 'utf8mb4') für die Verbindung gesetzt.
+- Die neue Seite wunschgericht.php hat alle drei Schutzmaßnahmen von Anfang an.
+
+
+----------------------------------------------------------------------
+Übersicht
+----------------------------------------------------------------------
+Angriff         Text wird zu ...       Wo?             Lösung
+XSS             HTML/JavaScript        im Browser      htmlspecialchars bei Ausgabe
+SQL-Injection   SQL-Befehl             in der DB       Prepared Statement
+CSRF            fremde Anfrage         beim Abschicken Token in Session + Formular
+
+Offen / Empfehlung vor dem Livegang:
+Zugang mit root und Passwort im Quelltext. Besser: eigener DB-Benutzer mit
+wenigen Rechten und Zugangsdaten in einer Datei außerhalb des Webordners.
+
+
+======================================================================
+Aufgabe 3 (optional) – Review
+======================================================================
+
+
+
+======================================================================
+Aufgabe 4 – E-Mensa: Nebenbedingungen (Datei beispiele/m4_4_constraints.sql)
+======================================================================
+Ausgangslage: Fremdschlüssel aus M3 Aufgabe 7 ohne ON DELETE / ON UPDATE.
+Ein bestehender Fremdschlüssel kann nicht geändert werden. Er wird mit
+DROP FOREIGN KEY gelöscht und mit der neuen Regel wieder angelegt.
+
+-- 4.1) Kombination Gericht + Kategorie einzigartig
+ALTER IGNORE TABLE gericht_hat_kategorie
+    ADD CONSTRAINT uq_ghk_gericht_kategorie UNIQUE (gericht_id, kategorie_id);
+Beim ersten Versuch ohne IGNORE kam:
+  [23000][1062] Duplicate entry '1-3' for key 'uq_ghk_gericht_kategorie'
+Die Zuordnung (1, 3) stand doppelt in der Tabelle (Testeintrag aus M3). Mit Duplikaten
+lässt sich kein UNIQUE anlegen. ALTER IGNORE (MariaDB) legt die Regel trotzdem an und
+behält von doppelten Zeilen nur die erste.
+
+-- 4.2) Abfrage nach Namen beschleunigen
+ALTER TABLE gericht
+    ADD INDEX idx_gericht_name (name);
+Hinweis: Durch UNIQUE (name) aus M3 gibt es auf name bereits einen Index
+(uq_gericht_name). EXPLAIN zeigt, dass die Datenbank diesen nutzt.
+
+-- 4.3) Gericht löschen -> Zuordnungen zu Kategorien und Allergenen mitlöschen
+ALTER TABLE gericht_hat_kategorie DROP FOREIGN KEY fk_ghk_gericht;
+ALTER TABLE gericht_hat_kategorie
+    ADD CONSTRAINT fk_ghk_gericht
+        FOREIGN KEY (gericht_id) REFERENCES gericht (id)
+        ON DELETE CASCADE;
+
+ALTER TABLE gericht_hat_allergen DROP FOREIGN KEY fk_gha_gericht;
+ALTER TABLE gericht_hat_allergen
+    ADD CONSTRAINT fk_gha_gericht
+        FOREIGN KEY (gericht_id) REFERENCES gericht (id)
+        ON DELETE CASCADE;
+
+-- 4.4) Kategorie nur löschbar ohne Gerichte und ohne Kindkategorien
+ALTER TABLE gericht_hat_kategorie DROP FOREIGN KEY fk_ghk_kategorie;
+ALTER TABLE gericht_hat_kategorie
+    ADD CONSTRAINT fk_ghk_kategorie
+        FOREIGN KEY (kategorie_id) REFERENCES kategorie (id)
+        ON DELETE RESTRICT;
+
+ALTER TABLE kategorie DROP FOREIGN KEY fk_kategorie_eltern;
+ALTER TABLE kategorie
+    ADD CONSTRAINT fk_kategorie_eltern
+        FOREIGN KEY (eltern_id) REFERENCES kategorie (id)
+        ON DELETE RESTRICT;
+Hinweis: RESTRICT ist in MariaDB der Standard. Wir schreiben es trotzdem hin,
+damit die Regel im Schema sichtbar ist.
+
+-- 4.5) Allergen-Code ändern -> Code in den Zuordnungen mitändern
+ALTER TABLE gericht_hat_allergen DROP FOREIGN KEY fk_gha_allergen;
+ALTER TABLE gericht_hat_allergen
+    ADD CONSTRAINT fk_gha_allergen
+        FOREIGN KEY (code) REFERENCES allergen (code)
+        ON UPDATE CASCADE;
+
+-- 4.6) Primärschlüssel aus gericht_id und kategorie_id
+ALTER TABLE gericht_hat_kategorie
+    ADD PRIMARY KEY (gericht_id, kategorie_id);
+
+Tests:
+INSERT INTO gericht_hat_kategorie VALUES (1, 3);
+  -> [23000][1062] Duplicate entry '1-3' for key 'PRIMARY'
+EXPLAIN SELECT * FROM gericht WHERE name = 'Lasagne';
+  -> key: uq_gericht_name (Index wird genutzt)
+DELETE FROM kategorie WHERE id = 3;   (Kategorie hat Gerichte)
+  -> [23000][1451] Cannot delete or update a parent row: a foreign key constraint fails
+DELETE FROM kategorie WHERE id = 2;   (Kategorie hat Kindkategorien)
+  -> [23000][1451] Cannot delete or update a parent row: a foreign key constraint fails
+UPDATE allergen SET code = 'h9' WHERE code = 'h3';
+  -> gericht_hat_allergen enthält danach 4 Zeilen mit 'h9' (zurückgesetzt auf 'h3')
+START TRANSACTION; DELETE FROM gericht WHERE id = 1;
+  -> gericht_hat_allergen und gericht_hat_kategorie: 0 Zeilen für gericht_id 1
+ROLLBACK;
+
+Zeigen: Die Tests stehen unten in beispiele/m4_4_constraints.sql,
+einzeln mit Strg+Enter ausführen.
+
+
+======================================================================
+Aufgabe 6 – E-Mensa: Projektbeginn
+======================================================================
+- Ordner emensa neben werbeseite angelegt, Inhalt von emensa.zip kopiert.
+- config/db.php: Datenbank emensawerbeseite, Benutzer root.
+- php bin/composer.phar install -> BladeOne liegt unter vendor/.
+- Start im Ordner emensa (-t public: nur der Ordner public ist im Browser
+  erreichbar, config/db.php nicht)
+- Demo unter http://127.0.0.1:9001/demo gelesen.
+
+Aufbau nach MVC:
+  Model (models/)            -> nur SQL
+  View (views/, Blade)       -> nur HTML, {{ }} maskiert automatisch
+  Controller (controllers/)  -> holt Daten vom Model und gibt sie an die View
+
+Weg einer Anfrage, z. B. /demo:
+  public/index.php -> routes/web.php ('/demo' => "DemoController@demo")
+  -> DemoController::demo() -> views/demo/demo.blade.php -> HTML an den Browser
+
+Starten (PHP liegt bei mir in C:\php, nicht im PATH):
+  E-Mensa (Aufgaben 6-8):
+    cd "C:\Users\khash\PhpstormProjects\E-Mensa Werbeseite BACKUP\M4\emensa"
+    C:\php\php.exe -S 127.0.0.1:9001 -t public
+    -> http://127.0.0.1:9001/  und  http://127.0.0.1:9001/demo
+  Werbeseite (Aufgaben 1-2):
+    cd "C:\Users\khash\PhpstormProjects\E-Mensa Werbeseite BACKUP\M4"
+    C:\php\php.exe -S 127.0.0.1:9050
+    -> http://127.0.0.1:9050/werbeseite/werbeseite.php
+  Beenden: Strg+C
+
+
+======================================================================
+Aufgabe 7 – Übung Blade
+======================================================================
+Pro Aufgabe: eine Methode im ExampleController, eine View, eine Route in routes/web.php.
+
+a) /m4_7a_queryparameter?name=Khashman
+   Controller liest $rd->query['name'], View: views/examples/m4_7a_queryparameter.blade.php
+   Ausgabe: "Der Wert von name lautet: Khashman"
+   {{ }} maskiert automatisch: ?name=<b>x</b> wird als Text angezeigt.
+b) /m4_7b_kategorie
+   Model db_kategorie_namen_sortiert(): SELECT name FROM kategorie ORDER BY name ASC
+   Jeder zweite Name fett per CSS: .kategorien li:nth-child(even) { font-weight: bold; }
+c) /m4_7c_gerichte
+   Model db_gericht_intern_ueber_2_euro():
+   SELECT name, preis_intern FROM gericht WHERE preis_intern > 2 ORDER BY name DESC
+   @forelse ... @empty "Es sind keine Gerichte vorhanden"
+d) /m4_7d_layout?no=1 bzw. ?no=2 (ohne Parameter: Seite 1)
+   Layout views/examples/layout/m4_7d_layout.blade.php mit @yield('header'),
+   @yield('main'), @yield('footer') und <title>{{ $title }}</title>.
+   Seiten views/examples/pages/m4_7d_page_1/2.blade.php mit @extends und @section.
+   $title kommt aus dem Controller.
+
+Aufrufen (Server auf Port 9001, siehe Aufgabe 6):
+  http://127.0.0.1:9001/m4_7a_queryparameter?name=Khashman
+  http://127.0.0.1:9001/m4_7b_kategorie
+  http://127.0.0.1:9001/m4_7c_gerichte
+  http://127.0.0.1:9001/m4_7d_layout?no=1
+  http://127.0.0.1:9001/m4_7d_layout?no=2
+
+
+======================================================================
+Aufgabe 8 – E-Mensa: Hauptseite
+======================================================================
+Aufteilung nach MVC:
+- Model      models/gericht.php: db_gericht_mit_allergenen(), db_allergene_von_gerichten(),
+             db_gericht_anzahl() – nur SQL, kein HTML
+- Controller controllers/HomeController.php (index): liest ?sort, prüft per Whitelist,
+             holt die Daten aus dem Model, gibt sie an die View
+- View       views/home.blade.php: nur Darstellung (Begrüßung, Gerichteübersicht,
+             Allergene, Zahlen, "Das ist uns wichtig")
+- Layout     views/layouts/emensa.blade.php: Kopfbereich + Navigation, Fußbereich +
+             Copyright; home.blade.php nutzt es mit @extends("layouts.emensa")
+- CSS        public/css/emensa.css (aus dem <style>-Block der Werbeseite ausgelagert)
+
+Validierung: Ausgeliefertes HTML von / mit dem W3C Nu HTML Checker geprüft
+-> keine Fehler. emensa.css mit dem CSS-Check des Validators -> keine Fehler.
+
+Zeigen (Server auf Port 9001, siehe Aufgabe 6):
+  http://127.0.0.1:9001/               -> Hauptseite
+  http://127.0.0.1:9001/?sort=desc     -> Gerichte absteigend (oder auf den Link klicken)
+  Weg im Code: routes/web.php ('/' => "HomeController@index") -> HomeController::index()
+  -> models/gericht.php -> views/home.blade.php (@extends) -> views/layouts/emensa.blade.php
+  -> public/css/emensa.css

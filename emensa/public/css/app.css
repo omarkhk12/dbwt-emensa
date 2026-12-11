@@ -1,0 +1,7 @@
+pre,
+pre code,
+code.hljs {
+    white-space: pre;
+    tab-size: 4;
+    -moz-tab-size: 4;
+}
